@@ -138,6 +138,7 @@ export default function Relatorios() {
       subtitulo="Entenda suas vendas e prepare a operação dos próximos dias."
       acao={
         <Botao
+          disabled
           rotulo={exportando ? 'Exportando…' : 'Exportar PDF'}
           icone="baixar"
           accessibilityHint="Gera um PDF com o relatório do período selecionado"
