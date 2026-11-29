@@ -5,10 +5,11 @@ import { StyleSheet, View } from 'react-native';
 
 import { QrCode } from '@/components/dashboard/qr-code';
 import { SeloNumero } from '@/components/dashboard/rota-paradas';
-import { Aviso, Botao, Cartao, Divisor, Icone, Texto } from '@/components/dashboard/ui';
+import { Aviso, Botao, Cartao, Chip, Divisor, Icone, Texto } from '@/components/dashboard/ui';
 import { Espacamento, Raio } from '@/constants/tokens';
 import { formatarDistancia, type Parada, type PontoPartida, type RotaCalculada } from '@/data/rotas';
 import { useCores } from '@/hooks/use-cores';
+import type { ResultadoExportacaoRota } from '@/services/api-rotas';
 
 type Props = {
   partida: PontoPartida | null;
@@ -16,43 +17,114 @@ type Props = {
   /** Rota calculada para a sequência atual (null se ainda não visualizada ou se mudou). */
   rota: RotaCalculada | null;
   onExportar: () => void;
+  onExportarTodas?: () => void;
+  totalRotasDistribuidas?: number;
   exportando: boolean;
   calculando?: boolean;
-  /** Resultado da última exportação. */
-  exportada: { url: string; pedidoIds: number[] } | null;
+  /** Resultado da última exportação individual. */
+  exportada: ResultadoExportacaoRota | null;
+  /** Lista completa quando o usuário clicou em "Exportar todas as rotas". */
+  exportadas?: ResultadoExportacaoRota[];
   onFecharExportacao: () => void;
 };
 
 /** Paradas, distância, duração, a sequência Saída → 1 → 2 → 3 e a exportação para o Google Maps. */
-export function RotaResumo({ partida, paradas, rota, onExportar, exportando, calculando = false, exportada, onFecharExportacao }: Props) {
+export function RotaResumo({
+  partida,
+  paradas,
+  rota,
+  onExportar,
+  onExportarTodas,
+  totalRotasDistribuidas = 0,
+  exportando,
+  calculando = false,
+  exportada,
+  exportadas = [],
+  onFecharExportacao,
+}: Props) {
   const cores = useCores();
-  const [copiado, setCopiado] = useState(false);
+  const [copiadoUrl, setCopiadoUrl] = useState<string | null>(null);
+  const [indiceExportadaAtiva, setIndiceExportadaAtiva] = useState(0);
 
-  const copiar = async () => {
-    if (!exportada) return;
-    await Clipboard.setStringAsync(exportada.url);
-    setCopiado(true);
-    setTimeout(() => setCopiado(false), 2500);
+  const listaExportadas = exportadas.length > 0 ? exportadas : exportada ? [exportada] : [];
+
+  const copiar = async (url: string) => {
+    await Clipboard.setStringAsync(url);
+    setCopiadoUrl(url);
+    setTimeout(() => setCopiadoUrl(null), 2500);
   };
 
-  if (exportada) {
+  if (listaExportadas.length > 0) {
+    const idxSeguro = Math.min(indiceExportadaAtiva, listaExportadas.length - 1);
+    const ativa = listaExportadas[idxSeguro]!;
+    const listaPedidos = ativa.pedidoIds.map((id) => '#' + id).join(', ');
+    const textoAviso = ativa.nomeEntregador
+      ? `Entregador: ${ativa.nomeEntregador} • Pedidos: ${listaPedidos}`
+      : `Pedidos: ${listaPedidos}`;
+
     return (
       <Cartao style={styles.cartao}>
-        <Texto tamanho={18} peso={500}>Rota exportada</Texto>
+        <Texto tamanho={18} peso={500}>
+          {listaExportadas.length > 1
+            ? `${listaExportadas.length} rotas exportadas`
+            : 'Rota exportada'}
+        </Texto>
+
+        {listaExportadas.length > 1 && (
+          <>
+            <Texto tamanho={13} cor="textoSecundario">
+              Selecione o entregador abaixo para visualizar o QR Code e o link da rota correspondente:
+            </Texto>
+            <View style={styles.abasExportadas}>
+              {listaExportadas.map((item, idx) => (
+                <Chip
+                  key={`${item.entregadorId ?? idx}-${item.pedidoIds.join(',')}`}
+                  rotulo={`${item.nomeEntregador ?? `Rota ${idx + 1}`} (${item.pedidoIds.map((id) => '#' + id).join(', ')})`}
+                  ativo={idxSeguro === idx}
+                  onPress={() => setIndiceExportadaAtiva(idx)}
+                />
+              ))}
+            </View>
+          </>
+        )}
+
         <Aviso
           icone="motoboy"
-          titulo={exportada.pedidoIds.length === 1 ? 'Pedido saiu para entrega' : `${exportada.pedidoIds.length} pedidos saíram para entrega`}
-          texto={exportada.pedidoIds.map((id) => '#' + id).join(', ')}
+          titulo={
+            ativa.pedidoIds.length === 1
+              ? 'Pedido saiu para entrega'
+              : `${ativa.pedidoIds.length} pedidos saíram para entrega`
+          }
+          texto={textoAviso}
         />
-        <Texto peso={500} style={styles.centro}>Escaneie para abrir a rota no Google Maps</Texto>
-        <QrCode valor={exportada.url} />
+        <Texto peso={500} style={styles.centro}>
+          {ativa.nomeEntregador
+            ? `Escaneie para abrir a rota de ${ativa.nomeEntregador} no Google Maps`
+            : 'Escaneie para abrir a rota no Google Maps'}
+        </Texto>
+        <QrCode valor={ativa.url} />
         <Texto tamanho={12} cor="textoSecundario" selectable numberOfLines={2} style={[styles.link, { borderColor: cores.borda }]}>
-          {exportada.url}
+          {ativa.url}
         </Texto>
         <View style={styles.acoes}>
-          <Botao rotulo={copiado ? 'Link copiado' : 'Copiar link'} icone="copiar" variante="primario" onPress={copiar} />
-          <Botao rotulo="Abrir no Google Maps" icone="mapa" onPress={() => openBrowserAsync(exportada.url)} />
-          <Botao rotulo="Planejar outra rota" onPress={onFecharExportacao} />
+          <Botao
+            rotulo={copiadoUrl === ativa.url ? 'Link copiado' : 'Copiar link'}
+            icone="copiar"
+            variante="primario"
+            onPress={() => copiar(ativa.url)}
+          />
+          <Botao
+            rotulo="Abrir no Google Maps"
+            icone="mapa"
+            onPress={() => openBrowserAsync(ativa.url)}
+          />
+          <Botao
+            rotulo="Planejar outra rota"
+            onPress={() => {
+              setIndiceExportadaAtiva(0);
+              onFecharExportacao();
+            }}
+          />
         </View>
       </Cartao>
     );
@@ -82,15 +154,30 @@ export function RotaResumo({ partida, paradas, rota, onExportar, exportando, cal
           : 'Visualize a rota no mapa para ver a distância e a duração.'}
       </Texto>
       <Divisor />
-      <Botao
-        rotulo={exportando ? 'Exportando…' : 'Exportar rota'}
-        icone="setaDireita"
-        variante="primario"
-        disabled={exportando || calculando || paradas.length === 0}
-        onPress={onExportar}
-      />
+      <View style={styles.acoes}>
+        <Botao
+          rotulo={exportando ? 'Exportando…' : 'Exportar rota atual'}
+          icone="setaDireita"
+          variante={totalRotasDistribuidas > 1 ? 'secundario' : 'primario'}
+          disabled={exportando || calculando || paradas.length === 0}
+          onPress={onExportar}
+        />
+        {onExportarTodas && totalRotasDistribuidas > 1 && (
+          <Botao
+            rotulo={
+              exportando
+                ? 'Exportando todas…'
+                : `Exportar todas as rotas (${totalRotasDistribuidas})`
+            }
+            icone="motoboy"
+            variante="primario"
+            disabled={exportando || calculando}
+            onPress={onExportarTodas}
+          />
+        )}
+      </View>
       <Texto tamanho={13} cor="textoSecundario">
-        Gera um link do Google Maps com a rota completa e marca os pedidos como &quot;saiu para entrega&quot;.
+        Gera o link do Google Maps com a rota completa, vincula o entregador selecionado e marca os pedidos como &quot;saiu para entrega&quot;.
       </Texto>
     </Cartao>
   );
@@ -111,6 +198,7 @@ const styles = StyleSheet.create({
   dado: { flex: 1, gap: Espacamento.xsmall },
   sequencia: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Espacamento.small },
   passo: { flexDirection: 'row', alignItems: 'center', gap: Espacamento.small },
+  abasExportadas: { flexDirection: 'row', flexWrap: 'wrap', gap: Espacamento.small },
   centro: { textAlign: 'center' },
   link: { padding: Espacamento.small, borderWidth: 1, borderRadius: Raio.small },
   acoes: { gap: Espacamento.small },

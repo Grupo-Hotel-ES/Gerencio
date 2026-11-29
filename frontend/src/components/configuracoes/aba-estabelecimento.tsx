@@ -12,6 +12,7 @@ type Formulario = {
   nome: string; razaoSocial: string; cnpj: string; categoria: string; telefone: string; email: string;
   cep: string; cidade: string; uf: string; logradouro: string; numero: string; complemento: string; bairro: string;
   taxaEntregaBase: string; kmInclusosTaxaBase: string; custoPorKmAdicional: string; distanciaMaximaKm: string;
+  percentualRepasseMotoboy: string;
   lojaAberta: boolean; fusoHorario: string; diasFuncionamento: string; abertura: string; fechamento: string;
   entregaPropria: boolean; retiradaLocal: boolean;
 };
@@ -25,6 +26,7 @@ function paraFormulario(r: Restaurante): Formulario {
     kmInclusosTaxaBase: formatarNumero(r.kmInclusosTaxaBase),
     custoPorKmAdicional: formatarNumero(r.custoPorKmAdicional),
     distanciaMaximaKm: formatarNumero(r.distanciaMaximaKm),
+    percentualRepasseMotoboy: formatarNumero(r.percentualRepasseMotoboy ?? 100),
     lojaAberta: operacao.lojaAberta ?? true,
     fusoHorario: operacao.fusoHorario ?? 'Brasília (GMT-3)',
     diasFuncionamento: operacao.diasFuncionamento ?? '',
@@ -55,12 +57,16 @@ export function AbaEstabelecimento({ restaurante, emColunas }: { restaurante: Re
     const kmInclusos = lerNumero(form.kmInclusosTaxaBase);
     const custoKm = lerNumero(form.custoPorKmAdicional);
     const distanciaMaxima = lerNumero(form.distanciaMaximaKm);
+    const repasseMotoboy = lerNumero(form.percentualRepasseMotoboy);
     if (!form.nome.trim()) { setErro('Informe o nome do estabelecimento.'); return; }
     if ([taxa, kmInclusos, custoKm].some((n) => n === null || Number.isNaN(n) || n < 0)) {
       setErro('As regras de entrega precisam ser números maiores ou iguais a zero.'); return;
     }
     if (distanciaMaxima !== null && (Number.isNaN(distanciaMaxima) || distanciaMaxima <= 0)) {
       setErro('A distância máxima deve ser maior que zero, ou vazia para não ter limite.'); return;
+    }
+    if (repasseMotoboy === null || Number.isNaN(repasseMotoboy) || repasseMotoboy < 0 || repasseMotoboy > 100) {
+      setErro('O percentual de repasse ao motoboy deve ser um número entre 0 e 100.'); return;
     }
     setSalvando(true); setErro(null);
     try {
@@ -69,7 +75,8 @@ export function AbaEstabelecimento({ restaurante, emColunas }: { restaurante: Re
         telefone: form.telefone, email: form.email,
         cep: form.cep, cidade: form.cidade, uf: form.uf.toUpperCase(), logradouro: form.logradouro,
         numero: form.numero, complemento: form.complemento, bairro: form.bairro,
-        taxaEntregaBase: taxa!, kmInclusosTaxaBase: kmInclusos!, custoPorKmAdicional: custoKm!, distanciaMaximaKm: distanciaMaxima,
+        taxaEntregaBase: taxa!, kmInclusosTaxaBase: kmInclusos!, custoPorKmAdicional: custoKm!,
+        distanciaMaximaKm: distanciaMaxima, percentualRepasseMotoboy: repasseMotoboy,
         configuracoes: {
           operacao: {
             lojaAberta: form.lojaAberta, fusoHorario: form.fusoHorario, diasFuncionamento: form.diasFuncionamento,
@@ -141,6 +148,18 @@ export function AbaEstabelecimento({ restaurante, emColunas }: { restaurante: Re
           <CampoTexto flex={1} rotulo="Custo por km adicional (R$)" value={form.custoPorKmAdicional} onChangeText={campo('custoPorKmAdicional')} keyboardType="decimal-pad" editable={podeEditar} />
           <CampoTexto flex={1} rotulo="Distância máxima (km)" value={form.distanciaMaximaKm} onChangeText={campo('distanciaMaximaKm')} keyboardType="decimal-pad" placeholder="Sem limite" ajuda="Vazio: entrega a qualquer distância." editable={podeEditar} />
         </View>
+        <View style={estilos.linhaDupla}>
+          <CampoTexto
+            flex={1}
+            rotulo="Repasse da taxa ao motoboy (%)"
+            value={form.percentualRepasseMotoboy}
+            onChangeText={campo('percentualRepasseMotoboy')}
+            keyboardType="decimal-pad"
+            placeholder="100"
+            ajuda="Percentual da taxa de entrega destinado ao entregador (padrão: 100%)."
+            editable={podeEditar}
+          />
+        </View>
       </Cartao>
 
       <RodapeSalvar
@@ -148,45 +167,57 @@ export function AbaEstabelecimento({ restaurante, emColunas }: { restaurante: Re
         erro={erro}
         salvando={salvando}
         podeSalvar={podeEditar}
-        onCancelar={() => { setForm(paraFormulario(restaurante)); setErro(null); setSalvo(false); }}
         onSalvar={salvar}
       />
     </>
   );
 
   const lateral = (
-    <>
-      <Cartao style={estilos.cartaoLateral}>
-        <Texto accessibilityRole="header" tamanho={18} peso={600}>Operação da loja</Texto>
-        <View style={{ alignSelf: 'flex-start' }}>
-          <Etiqueta rotulo={form.lojaAberta ? 'Loja aberta' : 'Loja fechada'} corPonto={form.lojaAberta ? cores.statusEntregue : cores.statusCancelado} />
-        </View>
-        <Alternador rotulo="Loja aberta" descricao="Aparece na barra superior do painel." valor={form.lojaAberta} onChange={campo('lojaAberta')} desabilitado={!podeEditar} />
-        <CampoTexto rotulo="Fuso horário" value={form.fusoHorario} onChangeText={campo('fusoHorario')} editable={podeEditar} />
-        <CampoTexto rotulo="Dias de funcionamento" value={form.diasFuncionamento} onChangeText={campo('diasFuncionamento')} placeholder="Ex.: Segunda a sábado" editable={podeEditar} />
-        <View style={estilos.linhaDupla}>
-          <CampoTexto flex={1} rotulo="Abertura" value={form.abertura} onChangeText={campo('abertura')} placeholder="11:00" editable={podeEditar} />
-          <CampoTexto flex={1} rotulo="Fechamento" value={form.fechamento} onChangeText={campo('fechamento')} placeholder="22:00" editable={podeEditar} />
-        </View>
-        <Divisor />
-        <Alternador rotulo="Entrega própria" descricao="Organizar entregas no módulo Rotas." valor={form.entregaPropria} onChange={campo('entregaPropria')} desabilitado={!podeEditar} />
-        <Alternador rotulo="Retirada no local" descricao="Permitir a modalidade retirada." valor={form.retiradaLocal} onChange={campo('retiradaLocal')} desabilitado={!podeEditar} />
-        <Texto tamanho={13} cor="textoSecundario">
-          O horário serve como referência da operação. Revise o funcionamento em cada plataforma.
-        </Texto>
-      </Cartao>
-
-      <Cartao style={estilos.cartaoLateral}>
-        <Texto accessibilityRole="header" tamanho={18} peso={600}>Você</Texto>
-        <Texto tamanho={16} peso={500}>{usuario?.nome}</Texto>
-        <Texto tamanho={13} cor="textoSecundario">
-          {usuario ? `${rotuloPapel(usuario.papel)} • usuário ${usuario.login}` : ''}
-        </Texto>
-        <Texto tamanho={13} cor="textoSecundario">
-          Para alterar acessos, abra Usuários e permissões.
-        </Texto>
-      </Cartao>
-    </>
+    <Cartao style={estilos.cartaoForm}>
+      <Texto accessibilityRole="header" tamanho={18} peso={600}>Operação da loja</Texto>
+      <Alternador
+        rotulo="Loja aberta para pedidos"
+        descricao="Exibe a etiqueta de loja aberta no topo do painel."
+        valor={form.lojaAberta}
+        onValor={campo('lojaAberta')}
+        desabilitado={!podeEditar}
+      />
+      <Divisor />
+      <CampoTexto rotulo="Fuso horário" value={form.fusoHorario} onChangeText={campo('fusoHorario')} editable={podeEditar} />
+      <CampoTexto rotulo="Dias de funcionamento" value={form.diasFuncionamento} onChangeText={campo('diasFuncionamento')} placeholder="Seg a Dom" editable={podeEditar} />
+      <View style={estilos.linhaDupla}>
+        <CampoTexto flex={1} rotulo="Abertura" value={form.abertura} onChangeText={campo('abertura')} placeholder="11:00" editable={podeEditar} />
+        <CampoTexto flex={1} rotulo="Fechamento" value={form.fechamento} onChangeText={campo('fechamento')} placeholder="23:00" editable={podeEditar} />
+      </View>
+      <Divisor />
+      <Texto peso={600}>Modalidades de entrega</Texto>
+      <Alternador
+        rotulo="Entrega própria (motoboys)"
+        descricao="Habilita cálculo de rota e controle de entregadores."
+        valor={form.entregaPropria}
+        onValor={campo('entregaPropria')}
+        desabilitado={!podeEditar}
+      />
+      <Alternador
+        rotulo="Retirada no balcão"
+        descricao="Permite pedidos sem taxa de entrega."
+        valor={form.retiradaLocal}
+        onValor={campo('retiradaLocal')}
+        desabilitado={!podeEditar}
+      />
+      {usuario && (
+        <>
+          <Divisor />
+          <View style={estilos.resumoConta}>
+            <Texto tamanho={13} cor="textoSecundario">Conectado como</Texto>
+            <View style={estilos.linha}>
+              <Texto peso={600}>{usuario.nome}</Texto>
+              <Etiqueta rotulo={rotuloPapel(usuario.papel)} corPonto={cores.brand} />
+            </View>
+          </View>
+        </>
+      )}
+    </Cartao>
   );
 
   return <Colunas emColunas={emColunas} principal={principal} lateral={lateral} />;

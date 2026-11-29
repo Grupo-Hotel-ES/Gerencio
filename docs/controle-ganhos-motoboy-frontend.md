@@ -361,3 +361,4 @@ Seguindo o Design System do projeto (`useCores()`, `Espacamento`, `Raio` e compo
 3. **Lista / Extrato de Entregas do Motoboy:**
    - Filtros com `<Chip />` para **Todas**, **Pendentes** (`statusPagamento = 'pendente'`) e **Pagas** (`statusPagamento = 'pago'`).
    - Cada linha mostra: `#pedidoId`, data/hora, cliente/endereço, distância (`distanciaKm km`), valor do motoboy (`R$ valorMotoboy`), `<Etiqueta />` indicando **Pendente** ou **Pago**, e botão individual para alternar entre **Marcar pago** / **Reabrir**, além de um botão primário no topo **"Quitar pendentes do período"** (`quitarEntregasMotoboy`).
+

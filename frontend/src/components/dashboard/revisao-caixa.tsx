@@ -26,11 +26,14 @@ export function RevisaoDoCaixa({ pedido, fechar, atualizar }: {
     if (trava.current) return;
     trava.current = true; setOcupado(true); setErro('');
     try {
+      // Pedidos de balcão já vão direto para "em_preparo" ao serem confirmados no caixa
+      const aceitarAutomaticamente = (pedido.app ?? 'balcao') === 'balcao';
       const atualizado = await atualizarVerificacaoPedido(
         pedido.id,
         acao,
         pedido.versaoVerificacao,
         itens,
+        aceitarAutomaticamente,
       );
       if (acao === 'alterar') atualizar(atualizado);
       else fechar();

@@ -24,10 +24,15 @@ type PedidoApi = {
   preco: string;
   app: string;
   enderecoDestino: string;
+  cepDestino?: string;
   status: StatusPedido;
   criadoEm: string;
   itens: { quantidade: number; produto: { nome: string } }[];
-  entrega: { custoEntrega: string; entregador: { nome: string } | null } | null;
+  entrega: {
+    custoEntrega: string;
+    entregadorId?: number | null;
+    entregador: { id?: number; nome: string } | null;
+  } | null;
   restaurante: { id: number; nome: string } | null;
   metodoPagamento: string;
   pagamentos?: { status: 'pendente' | 'pago' | 'expirado' | 'falhou'; expiraEm: string }[];
@@ -63,7 +68,11 @@ export function nomeDoCanal(app: string) {
 }
 
 function converter(pedido: PedidoApi): Pedido {
-  const entregador = pedido.entrega?.entregador?.nome;
+  const entregador = pedido.entrega?.entregador?.nome ?? null;
+  const entregadorId = pedido.entrega?.entregador?.id ?? pedido.entrega?.entregadorId ?? null;
+  const ehRetirada =
+    !pedido.cepDestino?.trim() &&
+    pedido.enderecoDestino.trim().toLowerCase().startsWith('retirada');
   return {
     numero: pedido.id,
     restaurante: pedido.restaurante?.nome ?? 'Restaurante não identificado',
@@ -80,6 +89,9 @@ function converter(pedido: PedidoApi): Pedido {
     taxaEntrega: Number(pedido.entrega?.custoEntrega ?? 0),
     pagamento: situacaoPagamento(pedido),
     aceitaLinkPagamento: CANAIS_PROPRIOS.includes(pedido.app.toLowerCase()),
+    ehRetirada,
+    entregadorId,
+    entregadorNome: entregador,
   };
 }
 
@@ -133,6 +145,7 @@ export async function cotarFrete(enderecoDestino: string, cepDestino: string) {
 
 export type RevisaoCaixa = {
   id: number; status: string; versaoVerificacao: number; restauranteId: number;
+  app?: string;
   cliente: { nomeCliente: string } | null; preco: string;
   entrega: { custoEntrega: string } | null;
   itens: { produtoId: number; quantidade: number; produto: { nome: string } }[];
@@ -173,19 +186,20 @@ export async function atualizarVerificacaoPedido(
   acao: 'alterar' | 'confirmar' | 'cancelar',
   versao: number,
   itens: { produtoId: number; quantidade: number }[],
+  aceitarAutomaticamente = true,
 ): Promise<RevisaoCaixa> {
   if (pedidoId < 0) {
-    return atualizarVerificacaoOffline(pedidoId, acao, versao, itens);
+    return atualizarVerificacaoOffline(pedidoId, acao, versao, itens, aceitarAutomaticamente);
   }
   try {
     return await requisitar<RevisaoCaixa>(`/pedidos/${pedidoId}/verificacao`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ acao, versao, itens }),
+      body: JSON.stringify({ acao, versao, itens, aceitarAutomaticamente }),
     });
   } catch (erro) {
     if (erro instanceof ErroApi) throw erro;
-    return atualizarVerificacaoOffline(pedidoId, acao, versao, itens);
+    return atualizarVerificacaoOffline(pedidoId, acao, versao, itens, aceitarAutomaticamente);
   }
 }
 
@@ -204,4 +218,13 @@ export async function atualizarStatus(numero: number, status: StatusPedido): Pro
     if (erro instanceof ErroApi) throw erro;
     atualizarStatusPedidoOffline(numero, status);
   }
+}
+
+/** Vincula ou altera o motoboy responsável pela entrega de um pedido. */
+export async function vincularEntregadorPedido(numero: number, entregadorId: number): Promise<void> {
+  await requisitar(`/pedidos/${numero}/entregador`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ entregadorId }),
+  });
 }

@@ -314,6 +314,7 @@ export function criarPedidoOffline(dados: NovoPedido): RevisaoCaixa {
     status: 'em_verificacao',
     versaoVerificacao: 0,
     restauranteId,
+    app: dados.app,
     cliente: { nomeCliente },
     preco: subtotal.toFixed(2),
     entrega:
@@ -354,6 +355,7 @@ export function atualizarVerificacaoOffline(
   acao: 'alterar' | 'confirmar' | 'cancelar',
   versao: number,
   itens: { produtoId: number; quantidade: number }[],
+  aceitarAutomaticamente = true,
 ): RevisaoCaixa {
   const chaveVerif = chaveCacheVerificacoes();
   const verificacoes = lerCacheLeitura<RevisaoCaixa[]>(chaveVerif)?.dados ?? [];
@@ -480,8 +482,15 @@ export function atualizarVerificacaoOffline(
       op.tipo === 'CRIAR_PEDIDO' && op.idProvisorio === pedidoId,
   );
 
+  const canalPedido = revisaoAtual?.app ?? opCriar?.dados.app ?? 'balcao';
+  const statusInicialAtivo: StatusPedido =
+    aceitarAutomaticamente || canalPedido === 'balcao' ? 'em_preparo' : 'novo';
+
   if (opCriar) {
     opCriar.confirmadoNoCaixa = true;
+    if (statusInicialAtivo === 'em_preparo' && !opCriar.statusDesejado) {
+      opCriar.statusDesejado = 'em_preparo';
+    }
   } else {
     memoriaFila.push({
       idOperacao: `op-confirm-verif-${pedidoId}-${Date.now()}`,
@@ -506,9 +515,9 @@ export function atualizarVerificacaoOffline(
       nomeCliente: revisaoAtual?.cliente?.nomeCliente ?? opCriar?.dados.cliente?.nome ?? 'Cliente Balcão',
     },
     preco: revisaoAtual?.preco ?? '0.00',
-    app: opCriar?.dados.app ?? 'balcao',
+    app: canalPedido,
     enderecoDestino: opCriar?.dados.enderecoDestino ?? 'Retirada no balcão',
-    status: 'novo',
+    status: statusInicialAtivo,
     criadoEm: opCriar?.criadoEm ?? new Date().toISOString(),
     itens:
       revisaoAtual?.itens.map((i) => ({
@@ -543,7 +552,7 @@ export function atualizarVerificacaoOffline(
       entrega: novoPedidoAtivo.entrega,
       itens: [],
     }),
-    status: 'novo',
+    status: statusInicialAtivo,
   };
 }
 
