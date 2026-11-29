@@ -46,6 +46,7 @@ function restaurantePublico(r: Awaited<ReturnType<typeof obterRestaurantePrincip
     kmInclusosTaxaBase: r.kmInclusosTaxaBase,
     custoPorKmAdicional: Number(r.custoPorKmAdicional),
     distanciaMaximaKm: r.distanciaMaximaKm,
+    percentualRepasseMotoboy: r.percentualRepasseMotoboy,
     latitude: r.latitude,
     longitude: r.longitude,
   }

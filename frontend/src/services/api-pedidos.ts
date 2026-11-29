@@ -6,7 +6,14 @@ import {
   type StatusAtivo,
   type StatusPedido,
 } from '@/data/pedidos';
-import { requisitarApi } from './http';
+import {
+  atualizarStatusPedidoOffline,
+  atualizarVerificacaoOffline,
+  criarPedidoOffline,
+  obterResumoFilaOffline,
+  sincronizarFilaOffline,
+} from './fila-offline';
+import { ErroApi, requisitarApi } from './http';
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_PEDIDOS_URL ?? 'http://localhost:3002/api';
 
@@ -17,10 +24,15 @@ type PedidoApi = {
   preco: string;
   app: string;
   enderecoDestino: string;
+  cepDestino?: string;
   status: StatusPedido;
   criadoEm: string;
   itens: { quantidade: number; produto: { nome: string } }[];
-  entrega: { custoEntrega: string; entregador: { nome: string } | null } | null;
+  entrega: {
+    custoEntrega: string;
+    entregadorId?: number | null;
+    entregador: { id?: number; nome: string } | null;
+  } | null;
   restaurante: { id: number; nome: string } | null;
   metodoPagamento: string;
   pagamentos?: { status: 'pendente' | 'pago' | 'expirado' | 'falhou'; expiraEm: string }[];
@@ -56,7 +68,11 @@ export function nomeDoCanal(app: string) {
 }
 
 function converter(pedido: PedidoApi): Pedido {
-  const entregador = pedido.entrega?.entregador?.nome;
+  const entregador = pedido.entrega?.entregador?.nome ?? null;
+  const entregadorId = pedido.entrega?.entregador?.id ?? pedido.entrega?.entregadorId ?? null;
+  const ehRetirada =
+    !pedido.cepDestino?.trim() &&
+    pedido.enderecoDestino.trim().toLowerCase().startsWith('retirada');
   return {
     numero: pedido.id,
     restaurante: pedido.restaurante?.nome ?? 'Restaurante não identificado',
@@ -73,6 +89,9 @@ function converter(pedido: PedidoApi): Pedido {
     taxaEntrega: Number(pedido.entrega?.custoEntrega ?? 0),
     pagamento: situacaoPagamento(pedido),
     aceitaLinkPagamento: CANAIS_PROPRIOS.includes(pedido.app.toLowerCase()),
+    ehRetirada,
+    entregadorId,
+    entregadorNome: entregador,
   };
 }
 
@@ -82,6 +101,9 @@ export async function requisitar<T>(caminho: string, init?: RequestInit, tempoLi
 
 /** Pedidos ativos, incluindo os que estão em entrega, do mais recente para o mais antigo. */
 export async function listarPedidosAtivos(): Promise<Pedido[]> {
+  if (obterResumoFilaOffline().pendentes > 0) {
+    await sincronizarFilaOffline().catch(() => undefined);
+  }
   const pedidos = await requisitar<PedidoApi[]>(`/pedidos?status=${STATUS_ATIVOS.join(',')}`);
   return pedidos.map(converter);
 }
@@ -123,6 +145,7 @@ export async function cotarFrete(enderecoDestino: string, cepDestino: string) {
 
 export type RevisaoCaixa = {
   id: number; status: string; versaoVerificacao: number; restauranteId: number;
+  app?: string;
   cliente: { nomeCliente: string } | null; preco: string;
   entrega: { custoEntrega: string } | null;
   itens: { produtoId: number; quantidade: number; produto: { nome: string } }[];
@@ -134,10 +157,74 @@ export async function criarPedido(dados: NovoPedido & { chaveVerificacao: string
   });
 }
 
+/**
+ * Cria o pedido em verificação no servidor quando online ou registra na fila Outbox
+ * com baixa otimista do estoque local quando sem internet.
+ */
+export async function iniciarVerificacaoPedido(
+  dados: NovoPedido,
+  chaveExistente: string | null,
+): Promise<{ chave: string | null; pedido: RevisaoCaixa }> {
+  try {
+    const chave =
+      chaveExistente ??
+      (await requisitar<{ chave: string }>('/verificacoes/chave', { method: 'POST' })).chave;
+    const pedido = await criarPedido({ ...dados, chaveVerificacao: chave });
+    return { chave, pedido };
+  } catch (erro) {
+    if (erro instanceof ErroApi) throw erro;
+    const pedidoOffline = criarPedidoOffline(dados);
+    return { chave: chaveExistente, pedido: pedidoOffline };
+  }
+}
+
+/**
+ * Altera, confirma ou cancela uma revisão do caixa (online ou na fila offline).
+ */
+export async function atualizarVerificacaoPedido(
+  pedidoId: number,
+  acao: 'alterar' | 'confirmar' | 'cancelar',
+  versao: number,
+  itens: { produtoId: number; quantidade: number }[],
+  aceitarAutomaticamente = true,
+): Promise<RevisaoCaixa> {
+  if (pedidoId < 0) {
+    return atualizarVerificacaoOffline(pedidoId, acao, versao, itens, aceitarAutomaticamente);
+  }
+  try {
+    return await requisitar<RevisaoCaixa>(`/pedidos/${pedidoId}/verificacao`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acao, versao, itens, aceitarAutomaticamente }),
+    });
+  } catch (erro) {
+    if (erro instanceof ErroApi) throw erro;
+    return atualizarVerificacaoOffline(pedidoId, acao, versao, itens, aceitarAutomaticamente);
+  }
+}
+
 export async function atualizarStatus(numero: number, status: StatusPedido): Promise<void> {
-  await requisitar(`/pedidos/${numero}/status`, {
+  if (numero < 0) {
+    atualizarStatusPedidoOffline(numero, status);
+    return;
+  }
+  try {
+    await requisitar(`/pedidos/${numero}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+  } catch (erro) {
+    if (erro instanceof ErroApi) throw erro;
+    atualizarStatusPedidoOffline(numero, status);
+  }
+}
+
+/** Vincula ou altera o motoboy responsável pela entrega de um pedido. */
+export async function vincularEntregadorPedido(numero: number, entregadorId: number): Promise<void> {
+  await requisitar(`/pedidos/${numero}/entregador`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ entregadorId }),
   });
 }

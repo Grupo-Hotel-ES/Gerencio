@@ -30,17 +30,49 @@ export async function listarPedidosParaRota(): Promise<Parada[]> {
 }
 
 /** Sai do restaurante do app (único), resolvido pela api-pedidos. */
-type EntradaRota = { pedidoIds: number[]; transporte: MeioTransporte };
+type EntradaRota = {
+  pedidoIds: number[];
+  transporte: MeioTransporte;
+  entregadorId?: number | null;
+};
+
+export type RotaDistribuidaMotoboy = RotaCalculada & {
+  entregador: {
+    id: number;
+    nome: string;
+    telefone?: string;
+  };
+  pedidoIds: number[];
+};
+
+export type ResultadoOtimizacaoRota = RotaCalculada & {
+  pedidoIds: number[];
+  entregadorId?: number | null;
+  nomeEntregador?: string | null;
+  distanciaTotalDistribuidaKm: number;
+  distribuicao: RotaDistribuidaMotoboy[];
+};
+
+export type ResultadoExportacaoRota = {
+  url: string;
+  pedidoIds: number[];
+  entregadorId?: number | null;
+  nomeEntregador?: string | null;
+};
 
 // Localizar endereços no mapa (Nominatim) pode levar alguns segundos por pedido
 const TEMPO_LIMITE_ROTA_MS = 60_000;
 
 function postar<T>(caminho: string, dados: EntradaRota) {
-  return requisitar<T>(caminho, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(dados),
-  }, TEMPO_LIMITE_ROTA_MS);
+  return requisitar<T>(
+    caminho,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados),
+    },
+    TEMPO_LIMITE_ROTA_MS,
+  );
 }
 
 /** Traçado pelas vias, distância e duração. Geocodifica os pedidos que ainda não têm coordenadas. */
@@ -48,7 +80,15 @@ export function calcularRota(dados: EntradaRota) {
   return postar<RotaCalculada>('/rotas/calcular', dados);
 }
 
-/** Gera o link do Google Maps e marca os pedidos como "saiu para entrega". */
+/**
+ * Distribui automaticamente as paradas entre todos os motoboys disponíveis pelo caminho mais curto,
+ * vincula cada entrega no banco e devolve as sub-rotas otimizadas por entregador.
+ */
+export function otimizarRota(dados: EntradaRota) {
+  return postar<ResultadoOtimizacaoRota>('/rotas/otimizar', dados);
+}
+
+/** Gera o link do Google Maps, vincula o motoboy selecionado e marca os pedidos como "saiu para entrega". */
 export function exportarRota(dados: EntradaRota) {
-  return postar<{ url: string; pedidoIds: number[] }>('/rotas/exportar', dados);
+  return postar<ResultadoExportacaoRota>('/rotas/exportar', dados);
 }

@@ -1,51 +1,72 @@
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { MapaOsm } from '@/components/dashboard/mapa-osm';
-import { RotaMapaIlustrativo } from '@/components/dashboard/rota-mapa-ilustrativo';
+import type { OrigemMapa } from '@/components/dashboard/mapa-osm/html';
 import { Cartao, Chip, Texto } from '@/components/dashboard/ui';
 import { Espacamento, Raio } from '@/constants/tokens';
 import { type Parada, type RotaCalculada } from '@/data/rotas';
 import { useCores } from '@/hooks/use-cores';
 
-/** Mapa do OpenStreetMap com o traçado da rota calculada pela api-pedidos. */
-export function RotaMapa({ rota, paradas, calculando, altura = 360 }: {
-  rota: RotaCalculada | null; paradas: Parada[]; calculando: boolean; altura?: number;
+/** Mapa do OpenStreetMap centralizado no restaurante ou com o traçado da rota calculada. */
+export function RotaMapa({
+  rota,
+  paradas,
+  calculando,
+  altura = 360,
+  origemRestaurante,
+}: {
+  rota: RotaCalculada | null;
+  paradas: Parada[];
+  calculando: boolean;
+  altura?: number;
+  origemRestaurante?: OrigemMapa | null;
 }) {
   const cores = useCores();
+
+  const rotuloChip = calculando
+    ? 'Calculando…'
+    : rota
+      ? rota.metodoCalculo === 'rota_viaria'
+        ? 'Rota pelas vias'
+        : 'Estimativa em linha reta'
+      : 'Centralizado no restaurante';
 
   return (
     <Cartao style={styles.cartao}>
       <View style={styles.linha}>
         <Texto tamanho={18} peso={500}>Visualização da rota</Texto>
-        <Chip rotulo={rota ? (rota.metodoCalculo === 'rota_viaria' ? 'Rota pelas vias' : 'Estimativa em linha reta') : calculando ? 'Calculando…' : 'Ilustrativo'} />
+        <Chip rotulo={rotuloChip} />
       </View>
 
-      {rota ? (
-        <MapaOsm
-          rota={rota}
-          altura={altura}
-          cores={{
-            rota: cores.statusNovo,
-            selo: cores.brand,
-            textoSelo: cores.textOnBrand,
-            partida: cores.textoPrincipal,
-            textoPartida: cores.superficie,
-          }}
-        />
-      ) : !calculando ? (
-        <>
-          <RotaMapaIlustrativo paradas={paradas} altura={altura} />
-          <Texto tamanho={13} cor="textoSecundario">
-            Prévia ilustrativa da sequência de paradas. Toque em &quot;Visualizar rota no mapa&quot; para conferir o percurso.
-          </Texto>
-        </>
-      ) : (
+      {calculando ? (
         <View style={[styles.vazio, { height: altura, backgroundColor: cores.fundo, borderColor: cores.borda }]}>
           <ActivityIndicator color={cores.textoPrincipal} />
           <Texto cor="textoSecundario" style={styles.centro}>
             Localizando os endereços e calculando a rota…
           </Texto>
         </View>
+      ) : (
+        <>
+          <MapaOsm
+            rota={rota}
+            origemRestaurante={origemRestaurante}
+            altura={altura}
+            cores={{
+              rota: cores.statusNovo,
+              selo: cores.brand,
+              textoSelo: cores.textOnBrand,
+              partida: cores.textoPrincipal,
+              textoPartida: cores.superficie,
+            }}
+          />
+          {!rota && (
+            <Texto tamanho={13} cor="textoSecundario">
+              {paradas.length > 0
+                ? 'Mapa centralizado no restaurante. Clique em "Visualizar rota no mapa" ou "Otimizar e distribuir" para traçar o percurso.'
+                : 'Mapa centralizado no restaurante. Adicione pedidos prontos para formar uma rota.'}
+            </Texto>
+          )}
+        </>
       )}
     </Cartao>
   );

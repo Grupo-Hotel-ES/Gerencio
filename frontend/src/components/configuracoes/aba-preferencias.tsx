@@ -9,6 +9,7 @@ import type { ConfiguracoesRestaurante, Restaurante } from '@/services/api-conta
 type Preferencias = Required<NonNullable<ConfiguracoesRestaurante['preferencias']>>;
 
 const PADRAO: Preferencias = {
+  confirmacaoAutomaticaPedidos: false,
   baixaAutomatica: true,
   indisponivelZero: true,
   alertasEstoqueBaixo: true,
@@ -53,8 +54,15 @@ export function AbaPreferencias({ restaurante, emColunas }: { restaurante: Resta
   const principal = (
     <>
       <Cartao style={estilos.cartaoForm}>
-        <Texto accessibilityRole="header" tamanho={18} peso={600}>Preferências de estoque</Texto>
+        <Texto accessibilityRole="header" tamanho={18} peso={600}>Preferências de pedidos e estoque</Texto>
         <Texto tamanho={13} cor="textoSecundario">Defina os cuidados que fazem parte da sua rotina.</Texto>
+        <Alternador
+          rotulo="Confirmação automática de pedidos"
+          descricao="Aceitar automaticamente novos pedidos que chegarem e confirmar pedidos manuais sem etapa intermediária."
+          valor={form.confirmacaoAutomaticaPedidos}
+          onChange={campo('confirmacaoAutomaticaPedidos')}
+          desabilitado={!podeEditar}
+        />
         <Alternador rotulo="Baixa automática por pedido" descricao="Reduzir o saldo do estoque central a cada pedido aceito."
           valor={form.baixaAutomatica} onChange={campo('baixaAutomatica')} desabilitado={!podeEditar} />
         <Alternador rotulo="Indisponível ao chegar a zero" descricao="Atualizar a disponibilidade nos canais conectados para evitar overselling."

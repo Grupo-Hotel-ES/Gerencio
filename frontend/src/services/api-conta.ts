@@ -50,6 +50,7 @@ export type ConfiguracoesRestaurante = {
     retiradaLocal?: boolean;
   };
   preferencias?: {
+    confirmacaoAutomaticaPedidos?: boolean;
     baixaAutomatica?: boolean;
     indisponivelZero?: boolean;
     alertasEstoqueBaixo?: boolean;
@@ -84,6 +85,7 @@ export type Restaurante = {
   kmInclusosTaxaBase: number;
   custoPorKmAdicional: number;
   distanciaMaximaKm: number | null;
+  percentualRepasseMotoboy: number;
   latitude: number | null;
   longitude: number | null;
 };

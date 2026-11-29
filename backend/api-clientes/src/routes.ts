@@ -37,7 +37,15 @@ routes.get('/clientes', async (req, res) => {
   try {
     const clientes = await db.cliente.findMany({
       where: { AND: condicoes },
-      include: { _count: { select: { pedidos: true } } },
+      include: {
+        _count: { select: { pedidos: true } },
+        pedidos: {
+          where: { cepDestino: { not: '' } },
+          select: { cepDestino: true },
+          orderBy: { id: 'desc' },
+          take: 1,
+        },
+      },
       orderBy: [{ nomeCliente: 'asc' }, { id: 'asc' }],
     })
     res.json(clientes)

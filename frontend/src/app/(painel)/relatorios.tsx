@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
@@ -9,6 +10,10 @@ import { formatarReais } from '@/data/pedidos';
 import { usePerfil } from '@/data/perfil-context';
 import { gerarHtmlRelatorio, nomeArquivoRelatorio } from '@/data/relatorio-html';
 import { useCores } from '@/hooks/use-cores';
+import {
+  buscarResumoGeralMotoboys,
+  type RespostaResumoGeralMotoboys,
+} from '@/services/api-motoboys';
 import { buscarRelatorioVendas, type RelatorioVendas } from '@/services/api-relatorios';
 import { exportarPdf } from '@/services/exportar-pdf';
 
@@ -43,6 +48,13 @@ function lerData(texto: string): Date | null {
   return data.getDate() === dia && data.getMonth() === mes - 1 ? data : null;
 }
 
+function paraDataIso(data: Date) {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
 function dataCurta(data: Date) {
   return data.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace(' de ', ' ');
 }
@@ -68,6 +80,7 @@ export default function Relatorios() {
   // Definido só no cliente, para não fixar a data da renderização estática.
   const [hoje, setHoje] = useState<Date | null>(null);
   const [relatorio, setRelatorio] = useState<RelatorioVendas | null>(null);
+  const [resumoMotoboys, setResumoMotoboys] = useState<RespostaResumoGeralMotoboys | null>(null);
   const [erro, setErro] = useState(false);
   const { restaurante } = usePerfil();
   const [exportando, setExportando] = useState(false);
@@ -93,11 +106,25 @@ export default function Relatorios() {
   useEffect(() => {
     if (inicioMs === undefined || fimMs === undefined) return;
     let ativo = true;
+    const dataIni = new Date(inicioMs);
+    const dataFim = new Date(fimMs);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Limpa o resultado do período anterior enquanto busca outro.
     setRelatorio(null);
+    setResumoMotoboys(null);
     setErro(false);
-    buscarRelatorioVendas(new Date(inicioMs), new Date(fimMs))
-      .then((dados) => ativo && setRelatorio(dados))
+
+    Promise.all([
+      buscarRelatorioVendas(dataIni, dataFim),
+      buscarResumoGeralMotoboys({
+        inicio: paraDataIso(dataIni),
+        fim: paraDataIso(dataFim),
+      }).catch(() => null),
+    ])
+      .then(([dadosVendas, dadosMotoboys]) => {
+        if (!ativo) return;
+        setRelatorio(dadosVendas);
+        setResumoMotoboys(dadosMotoboys);
+      })
       .catch(() => ativo && setErro(true));
     // Ignora a resposta de um período que já foi trocado.
     return () => {
@@ -135,7 +162,7 @@ export default function Relatorios() {
   return (
     <Pagina
       titulo="Relatórios"
-      subtitulo="Entenda suas vendas e prepare a operação dos próximos dias."
+      subtitulo="Entenda suas vendas, canais e repasses de entregas no período selecionado."
       acao={
         <Botao
           rotulo={exportando ? 'Exportando…' : 'Exportar PDF'}
@@ -211,15 +238,25 @@ export default function Relatorios() {
           </Texto>
         </Cartao>
       ) : (
-        <Detalhes relatorio={relatorio} descricao={descricao} emColunas={emColunas} />
+        <Detalhes
+          relatorio={relatorio}
+          resumoMotoboys={resumoMotoboys}
+          descricao={descricao}
+          emColunas={emColunas}
+        />
       )}
     </Pagina>
   );
 }
 
-type DetalhesProps = { relatorio: RelatorioVendas; descricao: string; emColunas: boolean };
+type DetalhesProps = {
+  relatorio: RelatorioVendas;
+  resumoMotoboys: RespostaResumoGeralMotoboys | null;
+  descricao: string;
+  emColunas: boolean;
+};
 
-function Detalhes({ relatorio, descricao, emColunas }: DetalhesProps) {
+function Detalhes({ relatorio, resumoMotoboys, descricao, emColunas }: DetalhesProps) {
   const cores = useCores();
   const { receitaPorDia, receitaPorCanal, itensMaisPedidos, receitaTotal } = relatorio;
 
@@ -314,6 +351,66 @@ function Detalhes({ relatorio, descricao, emColunas }: DetalhesProps) {
             no cálculo.
           </Texto>
         </Cartao>
+
+        {resumoMotoboys && (
+          <Cartao style={styles.bloco}>
+            <View style={styles.linha}>
+              <View style={styles.titulo}>
+                <Texto accessibilityRole="header" tamanho={18} peso={500}>
+                  Entregas e repasses aos motoboys
+                </Texto>
+                <Texto tamanho={13} cor="textoSecundario">
+                  Consolidado do período • {formatarReais(resumoMotoboys.totalGeralPeriodo)} em repasses
+                </Texto>
+              </View>
+              <Botao
+                rotulo="Gerenciar repasses"
+                icone="motoboy"
+                onPress={() => router.push('/motoboys?aba=ganhos' as any)}
+              />
+            </View>
+
+            <View style={styles.linha}>
+              <Texto cor="textoSecundario">Pendente a pagar aos entregadores</Texto>
+              <Texto tamanho={16} peso={600}>
+                {formatarReais(resumoMotoboys.totalGeralPendente)}
+              </Texto>
+            </View>
+            <View style={styles.linha}>
+              <Texto cor="textoSecundario">Já quitado no período</Texto>
+              <Texto tamanho={16} peso={600}>
+                {formatarReais(resumoMotoboys.totalGeralPago)}
+              </Texto>
+            </View>
+
+            {resumoMotoboys.motoboys.length > 0 && (
+              <>
+                <Divisor />
+                {resumoMotoboys.motoboys.map((m) => (
+                  <View key={m.entregadorId} style={styles.linha}>
+                    <View style={styles.titulo}>
+                      <Texto peso={500}>{m.nome}</Texto>
+                      <Texto tamanho={13} cor="textoSecundario">
+                        {m.totalEntregas} {m.totalEntregas === 1 ? 'entrega' : 'entregas'} •{' '}
+                        {m.distanciaTotalKm.toLocaleString('pt-BR')} km
+                      </Texto>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Texto tamanho={15} peso={600}>
+                        {formatarReais(m.valorTotalPeriodo)}
+                      </Texto>
+                      {m.valorPendenteAReceber > 0 && (
+                        <Texto tamanho={12} cor="textoSecundario">
+                          Pendente: {formatarReais(m.valorPendenteAReceber)}
+                        </Texto>
+                      )}
+                    </View>
+                  </View>
+                ))}
+              </>
+            )}
+          </Cartao>
+        )}
       </View>
 
       <View style={styles.coluna}>

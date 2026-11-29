@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
 import { Campo } from './formularios';
-import { Botao, Cartao, Chip, Texto } from './ui';
-import { Espacamento } from '@/constants/tokens';
+import { Botao, Cartao, Chip, Etiqueta, Texto } from './ui';
+import { Espacamento, Raio } from '@/constants/tokens';
 import { descreverCliente, type Cliente } from '@/data/clientes';
 import { formatarReais } from '@/data/pedidos';
 import { useCores } from '@/hooks/use-cores';
-import { buscarClientesSemelhantes } from '@/services/api-clientes';
-import { cotarFrete, criarPedido, requisitar, type CotacaoFrete, type NovoPedido, type RevisaoCaixa } from '@/services/api-pedidos';
+import { buscarClientesSemelhantes, listarClientes } from '@/services/api-clientes';
+import { cotarFrete, atualizarVerificacaoPedido, iniciarVerificacaoPedido, type CotacaoFrete, type NovoPedido, type RevisaoCaixa } from '@/services/api-pedidos';
 import { listarProdutos, type Produto } from '@/services/api-produtos';
 
 type CampoCliente = 'nome' | 'endereco';
@@ -18,11 +18,21 @@ type Sugestao = { campo: CampoCliente; clientes: Cliente[] };
 
 const mesmoTexto = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido: RevisaoCaixa) => void; onFechar: () => void }) {
+export function FormularioPedido({
+  onConcluir,
+  onFechar,
+  confirmacaoAutomatica = false,
+}: {
+  onConcluir: (pedido: RevisaoCaixa) => void;
+  onFechar: () => void;
+  confirmacaoAutomatica?: boolean;
+}) {
   const cores = useCores();
   const [produtos, setProdutos] = useState<Produto[]>([]);
+  const [clientesSalvos, setClientesSalvos] = useState<Cliente[]>([]);
+  const [mostrarListaClientes, setMostrarListaClientes] = useState(false);
   const [quantidades, setQuantidades] = useState<Record<number, number>>({});
-  // Cliente: escolhido no aviso (clienteId) ou cadastrado junto com o pedido
+  // Cliente: escolhido na lista/sugestão (clienteId) ou cadastrado junto com o pedido
   const [nomeCliente, setNomeCliente] = useState('');
   const [enderecoCliente, setEnderecoCliente] = useState('');
   const [telefone, setTelefone] = useState('');
@@ -46,7 +56,17 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
 
   useEffect(() => {
     let ativo = true;
-    listarProdutos().then((dados) => { if (ativo) setProdutos(dados); })
+    Promise.all([
+      listarProdutos(),
+      listarClientes().catch(() => [] as Cliente[]),
+    ])
+      .then(([dadosProdutos, dadosClientes]) => {
+        if (!ativo) return;
+        setProdutos(dadosProdutos);
+        // Ordena priorizando clientes que já fizeram mais pedidos
+        const ordenados = [...dadosClientes].sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome));
+        setClientesSalvos(ordenados);
+      })
       .catch((e: Error) => { if (ativo) setErro(e.message); })
       .finally(() => { if (ativo) setCarregando(false); });
     return () => { ativo = false; };
@@ -59,6 +79,19 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
   const cotacao = !retirada && frete?.chave === chaveFrete ? frete.cotacao : null;
   const taxaEntrega = cotacao?.taxaEntrega ?? 0;
   const total = subtotal + taxaEntrega;
+
+  // Sugestões em tempo real enquanto digita nome, endereço ou telefone
+  const termoBuscaCliente = (nomeCliente.trim() || telefone.trim() || enderecoCliente.trim()).toLowerCase();
+  const clientesCorrespondentes = clienteId === null && termoBuscaCliente.length >= 2
+    ? clientesSalvos
+        .filter(
+          (c) =>
+            c.nome.toLowerCase().includes(termoBuscaCliente) ||
+            c.endereco.toLowerCase().includes(termoBuscaCliente) ||
+            (c.telefone && c.telefone.toLowerCase().includes(termoBuscaCliente)),
+        )
+        .slice(0, 5)
+    : [];
 
   // Ao sair do campo de nome ou de endereço, procura um cliente com o mesmo valor
   const verificarCliente = async (campo: CampoCliente) => {
@@ -79,6 +112,21 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
     setTelefone(cliente.telefone ?? '');
     setClienteId(cliente.id);
     setSugestao(null);
+    setMostrarListaClientes(false);
+
+    const matchCep = cliente.endereco.match(/\b(\d{5}-?\d{3})\b/);
+    const cepSalvo = cliente.cep?.trim() || (matchCep ? matchCep[1] : '');
+    if (cepSalvo) {
+      setCep(cepSalvo);
+    }
+  };
+
+  const limparClienteSelecionado = () => {
+    setClienteId(null);
+    setNomeCliente('');
+    setEnderecoCliente('');
+    setTelefone('');
+    setCep('');
   };
 
   const recusarSugestao = () => {
@@ -113,9 +161,7 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
     }
     enviando.current = true; setSalvando(true); setErro(null);
     try {
-      chave.current ??= (await requisitar<{ chave: string }>('/verificacoes/chave', { method: 'POST' })).chave;
-      const pedido = await criarPedido({
-        chaveVerificacao: chave.current,
+      const resultado = await iniciarVerificacaoPedido({
         ...(clienteId !== null
           ? { clienteId }
           : { cliente: { nome: nomeCliente.trim(), endereco: enderecoCliente.trim(), telefone: telefone.trim() } }),
@@ -125,8 +171,20 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
         ...(cotacao?.taxaEntrega != null && {
           custoEntrega: cotacao.taxaEntrega, distanciaKm: cotacao.distanciaKm,
           latitude: cotacao.destino.latitude, longitude: cotacao.destino.longitude,
-        }) });
-      onConcluir(pedido);
+        }),
+      }, chave.current);
+      chave.current = resultado.chave;
+      let pedidoFinal = resultado.pedido;
+      if (confirmacaoAutomatica && pedidoFinal.status === 'em_verificacao') {
+        pedidoFinal = await atualizarVerificacaoPedido(
+          pedidoFinal.id,
+          'confirmar',
+          pedidoFinal.versaoVerificacao,
+          itens,
+          true,
+        );
+      }
+      onConcluir(pedidoFinal);
     } catch (e) { setErro((e as Error).message); }
     finally { enviando.current = false; setSalvando(false); }
   };
@@ -154,15 +212,87 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
         </View>
       </Modal>
       <Texto tamanho={20} peso={600}>Novo pedido manual</Texto>
-      <Texto peso={500}>Cliente</Texto>
+      <View style={styles.cabecalhoCliente}>
+        <Texto peso={500}>Cliente</Texto>
+        <View style={styles.linha}>
+          {clienteId !== null && (
+            <Botao
+              rotulo="Limpar dados"
+              disabled={salvando}
+              onPress={limparClienteSelecionado}
+            />
+          )}
+          {clientesSalvos.length > 0 && (
+            <Botao
+              rotulo={
+                mostrarListaClientes
+                  ? 'Fechar clientes salvos'
+                  : `Restaurar cliente (${clientesSalvos.length})`
+              }
+              icone="clientes"
+              disabled={salvando}
+              onPress={() => setMostrarListaClientes((aberto) => !aberto)}
+            />
+          )}
+        </View>
+      </View>
+
+      {mostrarListaClientes && clientesSalvos.length > 0 && (
+        <View style={[styles.painelClientesSalvos, { borderColor: cores.borda, backgroundColor: cores.fundo }]}>
+          <Texto tamanho={13} peso={500} cor="textoSecundario">
+            Toque em um cliente que já pediu para restaurar nome, endereço e telefone:
+          </Texto>
+          <View style={styles.listaClientesChips}>
+            {clientesSalvos.slice(0, 12).map((c) => (
+              <Pressable
+                key={c.id}
+                accessibilityRole="button"
+                onPress={() => preencherCliente(c)}
+                style={[
+                  styles.itemClienteSalvo,
+                  {
+                    borderColor: clienteId === c.id ? cores.brand : cores.borda,
+                    backgroundColor: cores.superficie,
+                  },
+                ]}>
+                <Texto peso={600} tamanho={14}>
+                  {c.nome}{c.pedidos > 0 ? ` (${c.pedidos} ${c.pedidos === 1 ? 'pedido' : 'pedidos'})` : ''}
+                </Texto>
+                <Texto tamanho={12} cor="textoSecundario">
+                  {[c.endereco, c.cep ? `CEP ${c.cep}` : null, c.telefone].filter(Boolean).join(' • ')}
+                </Texto>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
+
       <Campo rotulo="Nome do cliente" value={nomeCliente} onChangeText={(v) => editarCliente('nome', v)}
         onBlur={() => verificarCliente('nome')} editable={!salvando} />
+
+      {!mostrarListaClientes && clientesCorrespondentes.length > 0 && (
+        <View style={styles.linha}>
+          <Texto tamanho={12} cor="textoSecundario">Clientes encontrados:</Texto>
+          {clientesCorrespondentes.map((c) => (
+            <Chip
+              key={c.id}
+              rotulo={`${c.nome} • ${c.endereco}`}
+              onPress={() => preencherCliente(c)}
+            />
+          ))}
+        </View>
+      )}
+
       <Campo rotulo="Endereço do cliente" value={enderecoCliente} onChangeText={(v) => editarCliente('endereco', v)}
         onBlur={() => verificarCliente('endereco')} editable={!salvando} />
       <Campo rotulo="Telefone (opcional)" value={telefone} onChangeText={setTelefone} keyboardType="phone-pad" editable={!salvando} />
-      <Texto cor="textoSecundario">
-        {clienteId !== null ? 'Cliente já cadastrado.' : 'Se o cliente não estiver cadastrado, ele é cadastrado junto com o pedido.'}
-      </Texto>
+      {clienteId !== null ? (
+        <Etiqueta rotulo="Dados restaurados de cliente já cadastrado" corPonto={cores.statusEntregue} />
+      ) : (
+        <Texto cor="textoSecundario">
+          Se o cliente não estiver cadastrado, ele é salvo automaticamente junto com o pedido.
+        </Texto>
+      )}
       <View style={styles.linha}>
         {(['balcao', 'whatsapp'] as const).map((c) => <Chip key={c} rotulo={c === 'balcao' ? 'Balcão' : 'WhatsApp'} ativo={canal === c} onPress={salvando ? undefined : () => setCanal(c)} />)}
       </View>
@@ -204,7 +334,20 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
       <Texto cor="textoSecundario">Verifique o pedido para reservar os itens antes de conferir com o cliente.</Texto>
       {erro && <Texto cor="feedbackErro" accessibilityRole="alert">{erro}</Texto>}
       <View style={styles.linha}>
-        <Botao rotulo={salvando ? 'Verificando…' : 'Verificar pedido'} variante="primario" disabled={salvando || carregando || itens.length === 0} onPress={salvar} />
+        <Botao
+          rotulo={
+            salvando
+              ? confirmacaoAutomatica
+                ? 'Confirmando…'
+                : 'Verificando…'
+              : confirmacaoAutomatica
+                ? 'Criar e enviar para preparo'
+                : 'Verificar pedido'
+          }
+          variante="primario"
+          disabled={salvando || carregando || itens.length === 0}
+          onPress={salvar}
+        />
         <Botao rotulo="Fechar" disabled={salvando} onPress={onFechar} />
       </View>
     </Cartao>
@@ -213,6 +356,32 @@ export function FormularioPedido({ onConcluir, onFechar }: { onConcluir: (pedido
 
 const styles = StyleSheet.create({
   formulario: { gap: Espacamento.large },
+  cabecalhoCliente: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Espacamento.small,
+  },
+  painelClientesSalvos: {
+    padding: Espacamento.medium,
+    borderWidth: 1,
+    borderRadius: Raio.small,
+    gap: Espacamento.small,
+  },
+  listaClientesChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Espacamento.small,
+  },
+  itemClienteSalvo: {
+    paddingHorizontal: Espacamento.medium,
+    paddingVertical: Espacamento.small,
+    borderWidth: 1,
+    borderRadius: Raio.small,
+    gap: 2,
+    minWidth: 220,
+  },
   linha: { flexDirection: 'row', flexWrap: 'wrap', gap: Espacamento.small, alignItems: 'center' },
   nome: { flex: 1, minWidth: 160 },
   fundoModal: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: Espacamento.large },
