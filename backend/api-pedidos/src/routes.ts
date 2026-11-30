@@ -131,7 +131,7 @@ routes.post('/pedidos/cotacao-frete', async (req, res) => {
 // 3. BUSCAR PEDIDO POR ID
 routes.patch('/pedidos/:id/verificacao', async (req, res) => {
   const id = parseId(req.params.id)
-  const { versao, acao, itens } = req.body
+  const { versao, acao, itens, aceitarAutomaticamente } = req.body
   if (id === null || !Number.isSafeInteger(versao) || versao < 0 || !['alterar', 'confirmar', 'cancelar'].includes(acao)) {
     res.status(400).json({ error: 'Informe o pedido, a versão e uma ação válida' })
     return
@@ -143,7 +143,10 @@ routes.patch('/pedidos/:id/verificacao', async (req, res) => {
         data: { versaoVerificacao: { increment: 1 } },
       })
       if (!bloqueado.count) throw new ErroOperacao(409, 'Esta revisão mudou ou foi encerrada. Retome o pedido atualizado.')
-      if (acao === 'confirmar') return tx.pedido.update({ where: { id }, data: { status: 'novo' }, include: incluirPedido })
+      if (acao === 'confirmar') {
+        const statusConfirmado = aceitarAutomaticamente ? StatusPedido.em_preparo : StatusPedido.novo
+        return tx.pedido.update({ where: { id }, data: { status: statusConfirmado }, include: incluirPedido })
+      }
       const pedido = await tx.pedido.findUniqueOrThrow({ where: { id }, include: { itens: true } })
       const anterior = new Map(pedido.itens.map(i => [i.produtoId, i.quantidade]))
       const novo = acao === 'alterar' ? await prepararItensPedido(tx, itens, pedido.restauranteId ?? undefined) : null

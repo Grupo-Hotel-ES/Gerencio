@@ -7,6 +7,7 @@ import { CartaoResumo, Grade, Pagina, useLarguraConteudo } from '@/components/da
 import { Botao, Cartao, Chip, Icone, Texto } from '@/components/dashboard/ui';
 import { Fonts } from '@/constants/theme';
 import { Espacamento, Raio } from '@/constants/tokens';
+import type { Motoboy } from '@/data/motoboys';
 import {
   formatarHora,
   formatarReais,
@@ -15,9 +16,18 @@ import {
   type StatusAtivo,
   type StatusPedido,
 } from '@/data/pedidos';
+import { usePerfil } from '@/data/perfil-context';
 import { useCores } from '@/hooks/use-cores';
+import { listarMotoboys } from '@/services/api-motoboys';
 import { buscarConfigPagamento } from '@/services/api-pagamentos';
-import { atualizarStatus, listarPedidosAtivos, requisitar, type RevisaoCaixa } from '@/services/api-pedidos';
+import {
+  atualizarStatus,
+  atualizarVerificacaoPedido,
+  listarPedidosAtivos,
+  requisitar,
+  vincularEntregadorPedido,
+  type RevisaoCaixa,
+} from '@/services/api-pedidos';
 import { RevisaoDoCaixa } from '@/components/dashboard/revisao-caixa';
 
 type Filtro = 'todos' | StatusAtivo;
@@ -32,12 +42,24 @@ const FILTROS: { id: Filtro; rotulo: string }[] = [
 
 const TODOS_OS_CANAIS = 'Todos os canais';
 const INTERVALO_ATUALIZACAO_MS = 10_000;
+const CHAVE_CONFIRMACAO_AUTO = 'geroncio.confirmacao_automatica_pedidos.v1';
+
+function lerConfirmacaoAutoSalva(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(CHAVE_CONFIRMACAO_AUTO) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 export default function DashboardDePedidos() {
   const cores = useCores();
   const larguraConteudo = useLarguraConteudo();
+  const { restaurante, atualizarRestaurante, podeEditarRestaurante } = usePerfil();
+
   // `null` enquanto a primeira carga não termina.
   const [ativos, setAtivos] = useState<Pedido[] | null>(null);
+  const [motoboys, setMotoboys] = useState<Motoboy[]>([]);
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<Filtro>('todos');
@@ -50,8 +72,25 @@ export default function DashboardDePedidos() {
   const [revisao, setRevisao] = useState<RevisaoCaixa | null>(null);
   const [ocupados, setOcupados] = useState<number[]>([]);
   const [pagamentoOnline, setPagamentoOnline] = useState(false);
+  const [confirmacaoAutomatica, setConfirmacaoAutomatica] = useState<boolean>(lerConfirmacaoAutoSalva);
+  const confirmacaoAutoRef = useRef(confirmacaoAutomatica);
+  confirmacaoAutoRef.current = confirmacaoAutomatica;
+
   const operacoes = useRef(new Set<number>());
   const consulta = useRef(0);
+
+  // Sincroniza estado inicial com a preferência salva no restaurante, se existir
+  useEffect(() => {
+    const pref = restaurante?.configuracoes?.preferencias?.confirmacaoAutomaticaPedidos;
+    if (typeof pref === 'boolean') {
+      setConfirmacaoAutomatica(pref);
+      try {
+        globalThis.localStorage?.setItem(CHAVE_CONFIRMACAO_AUTO, String(pref));
+      } catch {
+        // Ignora
+      }
+    }
+  }, [restaurante?.configuracoes?.preferencias?.confirmacaoAutomaticaPedidos]);
 
   // Só oferece link de pagamento quando o Stripe está configurado na api-pagamentos.
   // Confere de novo a cada atualização: a API pode subir (ou ganhar as chaves) com o painel aberto.
@@ -68,10 +107,48 @@ export default function DashboardDePedidos() {
   const carregar = useCallback(async () => {
     const versao = ++consulta.current;
     try {
-      const [dados, verificacoes] = await Promise.all([listarPedidosAtivos(), requisitar<RevisaoCaixa[]>('/pedidos?status=em_verificacao')]);
+      let [dados, verificacoes, listaEntregadores] = await Promise.all([
+        listarPedidosAtivos(),
+        requisitar<RevisaoCaixa[]>('/pedidos?status=em_verificacao'),
+        listarMotoboys().catch(() => [] as Motoboy[]),
+      ]);
       if (versao !== consulta.current) return;
+
+      // Se a confirmação automática estiver ligada, confirma revisões abertas e aceita pedidos "novo" automaticamente
+      if (confirmacaoAutoRef.current) {
+        const novosParaAceitar = dados.filter(
+          (p) => p.status === 'novo' && !operacoes.current.has(p.numero),
+        );
+        const verifParaConfirmar = verificacoes.filter(
+          (v) => !operacoes.current.has(v.id),
+        );
+
+        if (novosParaAceitar.length > 0 || verifParaConfirmar.length > 0) {
+          await Promise.all([
+            ...novosParaAceitar.map((p) =>
+              atualizarStatus(p.numero, 'em_preparo').catch(() => undefined),
+            ),
+            ...verifParaConfirmar.map((v) =>
+              atualizarVerificacaoPedido(
+                v.id,
+                'confirmar',
+                v.versaoVerificacao,
+                v.itens.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade })),
+                true,
+              ).catch(() => undefined),
+            ),
+          ]);
+          [dados, verificacoes] = await Promise.all([
+            listarPedidosAtivos(),
+            requisitar<RevisaoCaixa[]>('/pedidos?status=em_verificacao'),
+          ]);
+          if (versao !== consulta.current) return;
+        }
+      }
+
       setAtivos(dados);
       setAbertos(verificacoes);
+      setMotoboys(listaEntregadores);
       setAtualizadoEm(new Date());
       setErro(null);
     } catch (e) {
@@ -85,6 +162,30 @@ export default function DashboardDePedidos() {
     const intervalo = setInterval(carregar, INTERVALO_ATUALIZACAO_MS);
     return () => { clearInterval(intervalo); consulta.current += 1; };
   }, [carregar]);
+
+  const alternarConfirmacaoAutomatica = async () => {
+    const proximoValor = !confirmacaoAutomatica;
+    setConfirmacaoAutomatica(proximoValor);
+    confirmacaoAutoRef.current = proximoValor;
+    try {
+      globalThis.localStorage?.setItem(CHAVE_CONFIRMACAO_AUTO, String(proximoValor));
+    } catch {
+      // Ignora
+    }
+    if (podeEditarRestaurante && restaurante) {
+      atualizarRestaurante({
+        configuracoes: {
+          preferencias: {
+            ...restaurante.configuracoes.preferencias,
+            confirmacaoAutomaticaPedidos: proximoValor,
+          },
+        },
+      }).catch(() => undefined);
+    }
+    if (proximoValor) {
+      await carregar();
+    }
+  };
 
   const fila = ativos ?? [];
   const canais = [...new Set(fila.map((p) => p.canal))].sort();
@@ -104,6 +205,19 @@ export default function DashboardDePedidos() {
     operacoes.current.add(pedido.numero); setOcupados([...operacoes.current]);
     try {
       await atualizarStatus(pedido.numero, status);
+      await carregar();
+    } catch (e) {
+      setErro(`Pedido #${pedido.numero}: ${(e as Error).message}`);
+    } finally {
+      operacoes.current.delete(pedido.numero); setOcupados([...operacoes.current]);
+    }
+  };
+
+  const vincularEntregador = async (pedido: Pedido, entregadorId: number) => {
+    if (operacoes.current.has(pedido.numero)) return;
+    operacoes.current.add(pedido.numero); setOcupados([...operacoes.current]);
+    try {
+      await vincularEntregadorPedido(pedido.numero, entregadorId);
       await carregar();
     } catch (e) {
       setErro(`Pedido #${pedido.numero}: ${(e as Error).message}`);
@@ -133,13 +247,31 @@ export default function DashboardDePedidos() {
     <Pagina
       titulo="Dashboard de pedidos"
       subtitulo="Acompanhe a cozinha e as entregas, sem trocar de aplicativo."
-      acao={<Botao rotulo="Novo pedido" icone="mais" variante="primario" onPress={() => setNovoPedido(true)} />}>
-      {novoPedido && <FormularioPedido
-        onFechar={() => setNovoPedido(false)} onConcluir={(pedido) => {
-          if (pedido.status === 'em_verificacao') setRevisao(pedido);
-          setNovoPedido(false); setFiltro('todos'); setCanal(null); setBusca('');
-          carregar();
-        }} />}
+      acao={
+        <View style={styles.acoesTopo}>
+          <Chip
+            rotulo={
+              confirmacaoAutomatica
+                ? 'Confirmação automática: Ligada'
+                : 'Confirmação automática: Desligada'
+            }
+            ativo={confirmacaoAutomatica}
+            onPress={alternarConfirmacaoAutomatica}
+          />
+          <Botao rotulo="Novo pedido" icone="mais" variante="primario" onPress={() => setNovoPedido(true)} />
+        </View>
+      }>
+      {novoPedido && (
+        <FormularioPedido
+          confirmacaoAutomatica={confirmacaoAutomatica}
+          onFechar={() => setNovoPedido(false)}
+          onConcluir={(pedido) => {
+            if (pedido.status === 'em_verificacao') setRevisao(pedido);
+            setNovoPedido(false); setFiltro('todos'); setCanal(null); setBusca('');
+            carregar();
+          }}
+        />
+      )}
       {revisao && <RevisaoDoCaixa key={`${revisao.id}-${revisao.versaoVerificacao}`} pedido={revisao} atualizar={setRevisao}
         fechar={() => { setRevisao(null); carregar(); }} />}
       {abertos.length > 0 && <View>
@@ -249,6 +381,8 @@ export default function DashboardDePedidos() {
               onCancelar={() => alterar(pedido, 'cancelado')}
               ocupado={ocupados.includes(pedido.numero)}
               pagamentoOnline={pagamentoOnline}
+              motoboys={motoboys}
+              onVincularEntregador={(entregadorId) => vincularEntregador(pedido, entregadorId)}
             />
           ))}
         </Grade>
@@ -264,6 +398,12 @@ export default function DashboardDePedidos() {
 }
 
 const styles = StyleSheet.create({
+  acoesTopo: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Espacamento.small,
+  },
   filaCabecalho: {
     flexDirection: 'row',
     flexWrap: 'wrap',

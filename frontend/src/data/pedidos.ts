@@ -34,6 +34,10 @@ export type Pedido = {
   pagamento: SituacaoPagamento;
   /** Pedidos próprios (WhatsApp, balcão) podem receber link de pagamento; os das plataformas não. */
   aceitaLinkPagamento: boolean;
+  /** true quando é retirada no local/balcão (não exige entregador). */
+  ehRetirada?: boolean;
+  entregadorId?: number | null;
+  entregadorNome?: string | null;
 };
 
 export const COR_PAGAMENTO: Record<SituacaoPagamento['tipo'], keyof CoresTema> = {

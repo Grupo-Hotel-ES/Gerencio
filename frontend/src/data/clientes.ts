@@ -3,6 +3,8 @@ export type Cliente = {
   nome: string;
   endereco: string;
   telefone: string | null;
+  /** CEP do último pedido de entrega desse cliente, quando disponível. */
+  cep?: string | null;
   /** Quantidade de pedidos do cliente (só na listagem). */
   pedidos: number;
 };

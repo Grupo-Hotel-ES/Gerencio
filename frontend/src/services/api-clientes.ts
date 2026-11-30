@@ -9,8 +9,16 @@ type ClienteApi = {
   nomeCliente: string;
   endereco: string;
   telefone: string | null;
+  pedidos?: { cepDestino?: string | null }[];
   _count?: { pedidos: number };
 };
+
+function extrairCep(cliente: ClienteApi): string | null {
+  const cepDoPedido = cliente.pedidos?.[0]?.cepDestino?.trim();
+  if (cepDoPedido) return cepDoPedido;
+  const match = cliente.endereco.match(/\b(\d{5}-?\d{3})\b/);
+  return match ? match[1] : null;
+}
 
 function converter(cliente: ClienteApi): Cliente {
   return {
@@ -18,6 +26,7 @@ function converter(cliente: ClienteApi): Cliente {
     nome: cliente.nomeCliente,
     endereco: cliente.endereco,
     telefone: cliente.telefone,
+    cep: extrairCep(cliente),
     pedidos: cliente._count?.pedidos ?? 0,
   };
 }

@@ -3,19 +3,34 @@ import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { QrCode } from './qr-code';
-import { Botao, Cartao, Divisor, Etiqueta, Texto } from './ui';
+import { Botao, Cartao, Chip, Divisor, Etiqueta, Texto } from './ui';
 
 import { Espacamento, Raio } from '@/constants/tokens';
+import type { Motoboy } from '@/data/motoboys';
 import { COR_PAGAMENTO, formatarHora, formatarReais, STATUS, type Pedido } from '@/data/pedidos';
 import { useCores } from '@/hooks/use-cores';
 import { gerarLinkPagamentoPedido, type LinkPagamentoPedido } from '@/services/api-pagamentos';
 
-export function OrderCard({ pedido, onAvancar, onCancelar, ocupado = false, pagamentoOnline = false }: {
-  pedido: Pedido; onAvancar: () => void; onCancelar: () => void; ocupado?: boolean;
+export function OrderCard({
+  pedido,
+  onAvancar,
+  onCancelar,
+  ocupado = false,
+  pagamentoOnline = false,
+  motoboys = [],
+  onVincularEntregador,
+}: {
+  pedido: Pedido;
+  onAvancar: () => void;
+  onCancelar: () => void;
+  ocupado?: boolean;
   /** Stripe configurado na api-pagamentos. */
   pagamentoOnline?: boolean;
+  motoboys?: Motoboy[];
+  onVincularEntregador?: (entregadorId: number) => void;
 }) {
   const [confirmarCancelamento, setConfirmarCancelamento] = useState(false);
+  const [escolhendoEntregador, setEscolhendoEntregador] = useState(false);
   const [link, setLink] = useState<LinkPagamentoPedido | null>(null);
   const [gerandoLink, setGerandoLink] = useState(false);
   const [erroLink, setErroLink] = useState<string | null>(null);
@@ -24,6 +39,12 @@ export function OrderCard({ pedido, onAvancar, onCancelar, ocupado = false, paga
   const pago = pedido.pagamento.tipo === 'pago';
   const podeGerarLink = pagamentoOnline && pedido.aceitaLinkPagamento && !pago;
   const podeCopiar = Platform.OS === 'web' && typeof navigator !== 'undefined' && !!navigator.clipboard;
+  const entregadoresAtivos = motoboys.filter((m) => m.status !== 'inativo');
+  const podeEscolherEntregador =
+    !pedido.ehRetirada &&
+    pedido.numero > 0 &&
+    Boolean(onVincularEntregador) &&
+    entregadoresAtivos.length > 0;
 
   const gerarLink = async () => {
     setGerandoLink(true);
@@ -80,6 +101,40 @@ export function OrderCard({ pedido, onAvancar, onCancelar, ocupado = false, paga
       <Texto tamanho={13} cor="textoSecundario">
         {pedido.entrega}
       </Texto>
+
+      {podeEscolherEntregador && (
+        <View style={styles.seletorEntregador}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={ocupado}
+            onPress={() => setEscolhendoEntregador((aberto) => !aberto)}>
+            <Texto tamanho={13} peso={500} cor="brand">
+              {pedido.entregadorNome
+                ? `Entregador: ${pedido.entregadorNome} (alterar)`
+                : '+ Vincular motoboy à entrega'}
+            </Texto>
+          </Pressable>
+          {escolhendoEntregador && (
+            <View style={styles.chipsEntregadores}>
+              {entregadoresAtivos.map((m) => (
+                <Chip
+                  key={m.id}
+                  rotulo={m.nome}
+                  ativo={pedido.entregadorId === m.id}
+                  onPress={
+                    ocupado
+                      ? undefined
+                      : () => {
+                          setEscolhendoEntregador(false);
+                          onVincularEntregador?.(m.id);
+                        }
+                  }
+                />
+              ))}
+            </View>
+          )}
+        </View>
+      )}
 
       <Etiqueta rotulo={pedido.pagamento.rotulo} corPonto={cores[COR_PAGAMENTO[pedido.pagamento.tipo]]} />
 
@@ -149,18 +204,27 @@ export function OrderCard({ pedido, onAvancar, onCancelar, ocupado = false, paga
           <Botao rotulo="Confirmar cancelamento" disabled={ocupado} onPress={onCancelar} />
           <Botao rotulo="Manter pedido" disabled={ocupado} onPress={() => setConfirmarCancelamento(false)} />
         </View>
-      ) : <Botao rotulo="Cancelar pedido" disabled={ocupado} onPress={() => setConfirmarCancelamento(true)} />)}
+      ) : (
+        <Botao rotulo="Cancelar pedido" disabled={ocupado} onPress={() => setConfirmarCancelamento(true)} />
+      ))}
     </Cartao>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    gap: Espacamento.large,
+    flex: 1,
+    gap: Espacamento.small,
+    paddingTop: Espacamento.large,
+    overflow: 'hidden',
   },
+  // Faixa de 4px colada na borda superior para identificar o status sem ler o texto.
   faixa: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     height: 4,
-    borderRadius: 2,
   },
   linha: {
     flexDirection: 'row',
@@ -168,28 +232,37 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Espacamento.small,
   },
+  valores: {
+    alignItems: 'flex-end',
+  },
   itens: {
-    // Reserva duas linhas para manter os cartões alinhados.
-    minHeight: 44,
+    gap: Espacamento.xsmall,
   },
   item: {
     lineHeight: 22,
   },
+  seletorEntregador: {
+    gap: Espacamento.xsmall,
+  },
+  chipsEntregadores: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Espacamento.xsmall,
+    paddingVertical: Espacamento.xsmall,
+  },
   botao: {
     height: 44,
-    borderWidth: 1,
     borderRadius: Raio.small,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: 'auto',
   },
   pressionado: {
-    opacity: 0.7,
-  },
-  valores: {
-    alignItems: 'flex-end',
+    opacity: 0.85,
   },
   painelLink: {
-    gap: Espacamento.medium,
+    gap: Espacamento.small,
     padding: Espacamento.medium,
     borderWidth: 1,
     borderRadius: Raio.small,
