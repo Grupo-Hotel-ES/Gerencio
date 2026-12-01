@@ -238,6 +238,10 @@ function chaveCachePedidosAtivos() {
   return montarChaveCache(BASE_PEDIDOS, `/pedidos?status=${STATUS_ATIVOS.join(',')}`);
 }
 
+function chaveCachePedidosEntregues() {
+  return montarChaveCache(BASE_PEDIDOS, '/pedidos?status=entregue');
+}
+
 function lerProdutosDoCache(): ProdutoCache[] {
   return lerCacheLeitura<ProdutoCache[]>(chaveCacheProdutos())?.dados ?? [];
 }
@@ -590,6 +594,14 @@ export function atualizarStatusPedidoOffline(pedidoId: number, novoStatus: Statu
     atualizarCacheLeitura<PedidoApiCache[]>(chaveAtivos, (lista) =>
       lista.filter((p) => p.id !== pedidoId),
     );
+    if (novoStatus === 'entregue' && pedidoNoCache) {
+      const chaveEntregues = chaveCachePedidosEntregues();
+      const entreguesAtuais = lerCacheLeitura<PedidoApiCache[]>(chaveEntregues)?.dados ?? [];
+      salvarCacheLeitura(chaveEntregues, [
+        { ...pedidoNoCache, status: 'entregue' },
+        ...entreguesAtuais.filter((p) => p.id !== pedidoId),
+      ]);
+    }
   }
 
   const opCriar = memoriaFila.find(

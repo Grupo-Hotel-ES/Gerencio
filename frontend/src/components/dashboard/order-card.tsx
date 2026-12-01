@@ -21,8 +21,8 @@ export function OrderCard({
   onVincularEntregador,
 }: {
   pedido: Pedido;
-  onAvancar: () => void;
-  onCancelar: () => void;
+  onAvancar?: () => void;
+  onCancelar?: () => void;
   ocupado?: boolean;
   /** Stripe configurado na api-pagamentos. */
   pagamentoOnline?: boolean;
@@ -36,11 +36,13 @@ export function OrderCard({
   const [erroLink, setErroLink] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
   const cores = useCores();
+  const ehEntregue = pedido.status === 'entregue';
   const pago = pedido.pagamento.tipo === 'pago';
-  const podeGerarLink = pagamentoOnline && pedido.aceitaLinkPagamento && !pago;
+  const podeGerarLink = !ehEntregue && pagamentoOnline && pedido.aceitaLinkPagamento && !pago;
   const podeCopiar = Platform.OS === 'web' && typeof navigator !== 'undefined' && !!navigator.clipboard;
   const entregadoresAtivos = motoboys.filter((m) => m.status !== 'inativo');
   const podeEscolherEntregador =
+    !ehEntregue &&
     !pedido.ehRetirada &&
     pedido.numero > 0 &&
     Boolean(onVincularEntregador) &&
@@ -154,22 +156,24 @@ export function OrderCard({
         </View>
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        onPress={onAvancar}
-        disabled={ocupado}
-        accessibilityState={{ disabled: ocupado }}
-        style={({ pressed }) => [
-          styles.botao,
-          primario
-            ? { backgroundColor: cores.brand, borderColor: cores.brand }
-            : { backgroundColor: cores.superficie, borderColor: cores.borda },
-          pressed && styles.pressionado,
-        ]}>
-        <Texto peso={500} cor={primario ? 'textOnBrand' : 'textoPrincipal'}>
-          {ocupado ? 'Salvando…' : status.acao}
-        </Texto>
-      </Pressable>
+      {status.acao && onAvancar && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={onAvancar}
+          disabled={ocupado}
+          accessibilityState={{ disabled: ocupado }}
+          style={({ pressed }) => [
+            styles.botao,
+            primario
+              ? { backgroundColor: cores.brand, borderColor: cores.brand }
+              : { backgroundColor: cores.superficie, borderColor: cores.borda },
+            pressed && styles.pressionado,
+          ]}>
+          <Texto peso={500} cor={primario ? 'textOnBrand' : 'textoPrincipal'}>
+            {ocupado ? 'Salvando…' : status.acao}
+          </Texto>
+        </Pressable>
+      )}
       {link ? (
         <View style={[styles.painelLink, { borderColor: cores.borda }]}>
           {pago ? (
@@ -198,7 +202,7 @@ export function OrderCard({
         />
       )}
       {erroLink && <Texto tamanho={13} cor="feedbackErro" accessibilityRole="alert">{erroLink}</Texto>}
-      {pedido.status !== 'saiu_para_entrega' && (confirmarCancelamento ? (
+      {!ehEntregue && pedido.status !== 'saiu_para_entrega' && onCancelar && (confirmarCancelamento ? (
         <View style={styles.itens}>
           <Texto>{pedido.status === 'novo' ? 'Cancelar este pedido?' : 'Cancelar este pedido e devolver as unidades reservadas ao estoque?'}</Texto>
           <Botao rotulo="Confirmar cancelamento" disabled={ocupado} onPress={onCancelar} />

@@ -3,7 +3,7 @@ import {
   type SituacaoPagamento,
   STATUS_ATIVOS,
   type Pedido,
-  type StatusAtivo,
+  type StatusPainel,
   type StatusPedido,
 } from '@/data/pedidos';
 import {
@@ -67,6 +67,19 @@ export function nomeDoCanal(app: string) {
   return CANAIS[app.toLowerCase().replace(/\s/g, '')] ?? app;
 }
 
+function formatarHorarioPedido(dataIso: string): string {
+  const data = new Date(dataIso);
+  const agora = new Date();
+  const mesmoDia =
+    data.getDate() === agora.getDate() &&
+    data.getMonth() === agora.getMonth() &&
+    data.getFullYear() === agora.getFullYear();
+  if (mesmoDia) return formatarHora(data);
+  const dia = String(data.getDate()).padStart(2, '0');
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  return `${dia}/${mes} • ${formatarHora(data)}`;
+}
+
 function converter(pedido: PedidoApi): Pedido {
   const entregador = pedido.entrega?.entregador?.nome ?? null;
   const entregadorId = pedido.entrega?.entregador?.id ?? pedido.entrega?.entregadorId ?? null;
@@ -78,12 +91,12 @@ function converter(pedido: PedidoApi): Pedido {
     restaurante: pedido.restaurante?.nome ?? 'Restaurante não identificado',
     canal: nomeDoCanal(pedido.app),
     cliente: pedido.cliente?.nomeCliente ?? 'Cliente não identificado',
-    horario: formatarHora(new Date(pedido.criadoEm)),
+    horario: formatarHorarioPedido(pedido.criadoEm),
     itens: pedido.itens.map((item) => `${item.quantidade}× ${item.produto.nome}`),
     entrega: entregador
       ? `Entrega própria • ${entregador}`
       : `Entrega • ${pedido.enderecoDestino}`,
-    status: pedido.status as StatusAtivo,
+    status: pedido.status as StatusPainel,
     // O cliente paga itens + taxa de entrega (é o valor cobrado no link de pagamento)
     total: Number(pedido.preco) + Number(pedido.entrega?.custoEntrega ?? 0),
     taxaEntrega: Number(pedido.entrega?.custoEntrega ?? 0),
@@ -105,6 +118,12 @@ export async function listarPedidosAtivos(): Promise<Pedido[]> {
     await sincronizarFilaOffline().catch(() => undefined);
   }
   const pedidos = await requisitar<PedidoApi[]>(`/pedidos?status=${STATUS_ATIVOS.join(',')}`);
+  return pedidos.map(converter);
+}
+
+/** Pedidos já entregues, do mais recente para o mais antigo. */
+export async function listarPedidosEntregues(): Promise<Pedido[]> {
+  const pedidos = await requisitar<PedidoApi[]>('/pedidos?status=entregue');
   return pedidos.map(converter);
 }
 

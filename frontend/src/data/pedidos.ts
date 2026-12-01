@@ -9,9 +9,11 @@ export type StatusPedido =
   | 'entregue'
   | 'cancelado';
 
-/** Status que aparecem na fila do dashboard. */
+/** Status que aparecem na fila ativa do dashboard. */
 export const STATUS_ATIVOS = ['novo', 'em_preparo', 'pronto', 'saiu_para_entrega'] as const satisfies StatusPedido[];
 export type StatusAtivo = (typeof STATUS_ATIVOS)[number];
+/** Status exibidos nas abas do dashboard de pedidos (fila ativa + entregues). */
+export type StatusPainel = StatusAtivo | 'entregue';
 
 /** Situação do pagamento exibida no cartão do pedido. */
 export type SituacaoPagamento = {
@@ -27,7 +29,7 @@ export type Pedido = {
   horario: string;
   itens: string[];
   entrega: string;
-  status: StatusAtivo;
+  status: StatusPainel;
   /** Itens + taxa de entrega. */
   total: number;
   taxaEntrega: number;
@@ -48,8 +50,8 @@ export const COR_PAGAMENTO: Record<SituacaoPagamento['tipo'], keyof CoresTema> =
 };
 
 export const STATUS: Record<
-  StatusAtivo,
-  { rotulo: string; cor: keyof CoresTema; acao: string; proximo: StatusPedido }
+  StatusPainel,
+  { rotulo: string; cor: keyof CoresTema; acao?: string; proximo?: StatusPedido }
 > = {
   novo: { rotulo: 'Novo', cor: 'statusNovo', acao: 'Aceitar pedido', proximo: 'em_preparo' },
   em_preparo: {
@@ -69,6 +71,10 @@ export const STATUS: Record<
     cor: 'statusNovo',
     acao: 'Confirmar entrega',
     proximo: 'entregue',
+  },
+  entregue: {
+    rotulo: 'Entregue',
+    cor: 'statusEntregue',
   },
 };
 

@@ -13,7 +13,7 @@ import {
   formatarReais,
   STATUS,
   type Pedido,
-  type StatusAtivo,
+  type StatusPainel,
   type StatusPedido,
 } from '@/data/pedidos';
 import { usePerfil } from '@/data/perfil-context';
@@ -24,13 +24,14 @@ import {
   atualizarStatus,
   atualizarVerificacaoPedido,
   listarPedidosAtivos,
+  listarPedidosEntregues,
   requisitar,
   vincularEntregadorPedido,
   type RevisaoCaixa,
 } from '@/services/api-pedidos';
 import { RevisaoDoCaixa } from '@/components/dashboard/revisao-caixa';
 
-type Filtro = 'todos' | StatusAtivo;
+type Filtro = 'todos' | StatusPainel;
 
 const FILTROS: { id: Filtro; rotulo: string }[] = [
   { id: 'todos', rotulo: 'Todos' },
@@ -38,6 +39,7 @@ const FILTROS: { id: Filtro; rotulo: string }[] = [
   { id: 'em_preparo', rotulo: 'Preparando' },
   { id: 'pronto', rotulo: 'Prontos' },
   { id: 'saiu_para_entrega', rotulo: 'Em entrega' },
+  { id: 'entregue', rotulo: 'Entregues' },
 ];
 
 const TODOS_OS_CANAIS = 'Todos os canais';
@@ -59,6 +61,7 @@ export default function DashboardDePedidos() {
 
   // `null` enquanto a primeira carga não termina.
   const [ativos, setAtivos] = useState<Pedido[] | null>(null);
+  const [entregues, setEntregues] = useState<Pedido[]>([]);
   const [motoboys, setMotoboys] = useState<Motoboy[]>([]);
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -107,8 +110,9 @@ export default function DashboardDePedidos() {
   const carregar = useCallback(async () => {
     const versao = ++consulta.current;
     try {
-      let [dados, verificacoes, listaEntregadores] = await Promise.all([
+      let [dados, dadosEntregues, verificacoes, listaEntregadores] = await Promise.all([
         listarPedidosAtivos(),
+        listarPedidosEntregues().catch(() => [] as Pedido[]),
         requisitar<RevisaoCaixa[]>('/pedidos?status=em_verificacao'),
         listarMotoboys().catch(() => [] as Motoboy[]),
       ]);
@@ -147,6 +151,7 @@ export default function DashboardDePedidos() {
       }
 
       setAtivos(dados);
+      setEntregues(dadosEntregues);
       setAbertos(verificacoes);
       setMotoboys(listaEntregadores);
       setAtualizadoEm(new Date());
@@ -188,14 +193,19 @@ export default function DashboardDePedidos() {
   };
 
   const fila = ativos ?? [];
-  const canais = [...new Set(fila.map((p) => p.canal))].sort();
-  const contar = (status: StatusAtivo) => fila.filter((p) => p.status === status).length;
+  const listaAtual = filtro === 'entregue' ? entregues : fila;
+  const canais = [...new Set(listaAtual.map((p) => p.canal))].sort();
+  const contar = (status: StatusPainel) =>
+    status === 'entregue'
+      ? entregues.length
+      : fila.filter((p) => p.status === status).length;
   const totalAtivo = fila.reduce((soma, p) => soma + p.total, 0);
+  const totalEntregues = entregues.reduce((soma, p) => soma + p.total, 0);
 
   const termo = busca.trim().toLowerCase();
-  const visiveis = fila.filter(
+  const visiveis = listaAtual.filter(
     (p) =>
-      (filtro === 'todos' || p.status === filtro) &&
+      (filtro === 'todos' || filtro === 'entregue' || p.status === filtro) &&
       (!canal || p.canal === canal) &&
       (!termo || p.cliente.toLowerCase().includes(termo) || String(p.numero).includes(termo)),
   );
@@ -227,7 +237,7 @@ export default function DashboardDePedidos() {
   };
 
   const colunasPedidos = larguraConteudo >= 1000 ? 3 : larguraConteudo >= 640 ? 2 : 1;
-  const colunasResumo = larguraConteudo >= 1000 ? 5 : larguraConteudo >= 640 ? 2 : 1;
+  const colunasResumo = larguraConteudo >= 1100 ? 6 : larguraConteudo >= 640 ? 3 : 1;
 
   const resumo = [
     {
@@ -239,6 +249,11 @@ export default function DashboardDePedidos() {
     { rotulo: 'Preparando', valor: contar('em_preparo'), detalhe: 'Em produção na cozinha' },
     { rotulo: 'Prontos', valor: contar('pronto'), detalhe: 'Aguardando saída ou retirada' },
     { rotulo: 'Em entrega', valor: contar('saiu_para_entrega'), detalhe: 'Aguardando confirmação de entrega' },
+    {
+      rotulo: 'Entregues',
+      valor: contar('entregue'),
+      detalhe: `${formatarReais(totalEntregues)} entregues`,
+    },
   ];
 
   const controle = [styles.controle, { borderColor: cores.borda, backgroundColor: cores.superficie }];
@@ -373,18 +388,24 @@ export default function DashboardDePedidos() {
 
       {visiveis.length > 0 ? (
         <Grade colunas={colunasPedidos}>
-          {visiveis.map((pedido) => (
-            <OrderCard
-              key={pedido.numero}
-              pedido={pedido}
-              onAvancar={() => alterar(pedido, STATUS[pedido.status].proximo)}
-              onCancelar={() => alterar(pedido, 'cancelado')}
-              ocupado={ocupados.includes(pedido.numero)}
-              pagamentoOnline={pagamentoOnline}
-              motoboys={motoboys}
-              onVincularEntregador={(entregadorId) => vincularEntregador(pedido, entregadorId)}
-            />
-          ))}
+          {visiveis.map((pedido) => {
+            const proximoStatus = STATUS[pedido.status].proximo;
+            const ehEntregue = pedido.status === 'entregue';
+            return (
+              <OrderCard
+                key={pedido.numero}
+                pedido={pedido}
+                onAvancar={proximoStatus ? () => alterar(pedido, proximoStatus) : undefined}
+                onCancelar={!ehEntregue ? () => alterar(pedido, 'cancelado') : undefined}
+                ocupado={ocupados.includes(pedido.numero)}
+                pagamentoOnline={pagamentoOnline}
+                motoboys={motoboys}
+                onVincularEntregador={
+                  !ehEntregue ? (entregadorId) => vincularEntregador(pedido, entregadorId) : undefined
+                }
+              />
+            );
+          })}
         </Grade>
       ) : (
         <Cartao style={styles.vazio}>
